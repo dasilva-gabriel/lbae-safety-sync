@@ -3,7 +3,7 @@
 safety-sync sync [--dry-run]               # étapes 1 à 3 (tous les jours à 6h)
 safety-sync transfert [--dry-run]          # étapes 1 et 2 seules
 safety-sync terminees [--dry-run]          # étape 3 seule
-safety-sync rapport [--semaine AAAA-MM-JJ] [--dry-run]   # rapport du lundi 9h
+safety-sync rapport [--semaine AAAA-MM-JJ] [--dry-run] [--destinataire EMAIL]
 safety-sync diagnostic                     # connexions, trames, sites, feuilles Travaux
 
 En cas d'erreur (hors --dry-run), une alerte est envoyée à SAFETYSYNC_ALERT_TO
@@ -63,6 +63,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Écrit le HTML dans le dossier de sortie, sans envoyer l'email",
     )
+    rap.add_argument(
+        "--destinataire",
+        action="append",
+        metavar="EMAIL",
+        help="Envoi de test à cette adresse seulement (sans copie), répétable",
+    )
     sub.add_parser("diagnostic", help="Vérifier les accès et lister trames, sites et feuilles")
 
     args = parser.parse_args(argv)
@@ -74,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "diagnostic":
             return diagnostic()
         if args.command == "rapport":
-            problems = rapport(args.semaine, dry_run)
+            problems = rapport(args.semaine, dry_run, args.destinataire)
         else:
             problems = sync(args.command, dry_run)
     except Exception as exc:
@@ -111,7 +117,7 @@ def sync(command: str, dry_run: bool) -> list[str]:
     return problems
 
 
-def rapport(day: date | None, dry_run: bool) -> list[str]:
+def rapport(day: date | None, dry_run: bool, test_to: list[str] | None = None) -> list[str]:
     from safetysync.report.collect import collect_weekly, previous_monday
     from safetysync.report.render import logo_bytes, render, subject
 
@@ -122,7 +128,8 @@ def rapport(day: date | None, dry_run: bool) -> list[str]:
     with mitti, ss:
         sheets = SheetCache(ss, get_sync_settings())
         report = collect_weekly(mitti, sheets, settings, get_sync_settings(), monday)
-    if dry_run or not settings.report_to:
+    to = test_to or settings.report_to
+    if dry_run or not to:
         # Fichier autonome : logo en data URI pour l'aperçu dans un navigateur.
         logo = "data:image/png;base64," + base64.b64encode(logo_bytes()).decode()
         settings.output_dir.mkdir(parents=True, exist_ok=True)
@@ -133,13 +140,13 @@ def rapport(day: date | None, dry_run: bool) -> list[str]:
             return [f"SAFETYSYNC_REPORT_TO est vide : rapport non envoyé (HTML écrit dans {path})."]
         return []
     SmtpMailer(get_smtp_settings()).send(
-        settings.report_to,
-        subject(report),
+        to,
+        ("[TEST] " if test_to else "") + subject(report),
         render(report),
-        cc=settings.report_cc,
+        cc=[] if test_to else settings.report_cc,
         images={"logo": logo_bytes()},
     )
-    print(f"Rapport envoyé à {', '.join(settings.report_to)}")
+    print(f"Rapport envoyé à {', '.join(to)}")
     return []
 
 

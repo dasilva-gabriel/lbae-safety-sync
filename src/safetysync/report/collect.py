@@ -32,6 +32,7 @@ from safetysync.report.analysis import (
     day_cell,
     game_states,
     hebdo_cell,
+    hebdo_day_cell,
     is_elec,
     opening_days,
     previous_quarter_start,
@@ -332,15 +333,14 @@ def collect_weekly(
                             and recent <= ln.reported < d
                             and ln.open_on(d - timedelta(days=1))
                         )
-                    cells.append(
-                        day_cell(
-                            by_day[(parc, d)],
-                            d in view.open_days,
-                            th_j,
-                            issues,
-                            previous_score(parc, d),
-                        )
+                    cell = day_cell(
+                        by_day[(parc, d)],
+                        d in view.open_days,
+                        th_j,
+                        issues,
+                        previous_score(parc, d),
                     )
+                    cells.append(hebdo_day_cell(cell, [i for i in by_site_h[parc] if i.day == d]))
                 view.day_cells[parc] = cells
             else:
                 view.day_cells[parc] = [NOT_CONFIGURED] * 7
@@ -458,7 +458,13 @@ def build_kpis(cur: dict, prev: dict, nb_parcs: int) -> list[Kpi]:
             "%",
             f"{cur['rejetees']} rejetées",
         ),
-        Kpi("Stock à traiter", str(cur["a_traiter"]), cur["a_traiter"], prev["a_traiter"], "down"),
+        Kpi(
+            "Actions en Smartsheet",
+            str(cur["a_traiter"]),
+            cur["a_traiter"],
+            prev["a_traiter"],
+            "down",
+        ),
         Kpi("Actions traitées", str(cur["traitees"]), cur["traitees"], prev["traitees"], "up"),
     ]
 

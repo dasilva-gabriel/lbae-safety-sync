@@ -20,3 +20,11 @@ hebdomadaire de maintenance par email (SMTP Brevo). Voir `README.md`.
 
 - Version 1 écrite et testée avec des API simulées. Reste à valider sur données réelles :
   `diagnostic`, puis `sync --dry-run` et `rapport --dry-run` sur le serveur.
+
+## 30/11/2026 — retours DR sur le rapport
+
+- En-têtes (jours, machines) répétés par région, note du contrôle dans chaque case, case
+  violette « H » (RAP-13), vocabulaire « Actions en Smartsheet », cases jeux « T3 = x% ».
+- Envoi de test : `safety-sync rapport --semaine AAAA-MM-JJ --destinataire EMAIL`.
+- Copie de dev : worktree `/applis/TESTS/lbae-safety-sync-dev` (la prod tourne depuis
+  `/applis/PROD/lbae-safety-sync`, branche `dev/epic-johnson-h2hgio`).

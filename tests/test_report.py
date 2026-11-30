@@ -13,6 +13,7 @@ from safetysync.report.analysis import (
     PANNE,
     ROUGE,
     VERT,
+    VIOLET,
     ActionStats,
     DayCell,
     GameState,
@@ -24,16 +25,18 @@ from safetysync.report.analysis import (
     game_name,
     game_states,
     hebdo_cell,
+    hebdo_day_cell,
     opening_days,
     previous_quarter_start,
     priority,
     quarter_label,
+    short_quarter,
     sum_counts,
     thresholds,
     week_days,
 )
 from safetysync.report.collect import collect_weekly, previous_monday
-from safetysync.report.render import render, subject
+from safetysync.report.render import _cell_text, _game_cell, render, subject
 from safetysync.transfer import SheetCache
 
 TZ = ZoneInfo("Europe/Paris")
@@ -103,6 +106,30 @@ def test_cellule_hebdo():
     assert hebdo_cell([insp("A", MONDAY, completed=False)]).color == ORANGE
     fast = hebdo_cell([insp("A", MONDAY, duration=200)], Thresholds(900, 2400))
     assert fast.color == JAUNE and fast.issues[0].startswith("trop rapide")
+
+
+def test_journalier_manquant_mais_hebdo_fait_ce_jour():
+    missing = day_cell([], True, TH)
+    cell = hebdo_day_cell(missing, [insp("A", MONDAY, iid="h1")])
+    assert cell.color == VIOLET and cell.symbol == "H" and cell.link == "https://r"
+    # sans hebdo ce jour-là, ou si le journalier existe : inchangé
+    assert hebdo_day_cell(missing, []).color == ROUGE
+    done = day_cell([insp("A", MONDAY)], True, TH)
+    assert hebdo_day_cell(done, [insp("A", MONDAY)]) is done
+
+
+def test_note_du_controle_dans_la_case():
+    assert _cell_text(day_cell([insp("A", MONDAY, score=87.4)], True, TH)) == "87"
+    assert _cell_text(day_cell([], True, TH)) == "✗"
+    assert _cell_text(day_cell([insp("A", MONDAY, completed=False)], True, TH)) == "…"
+
+
+def test_case_jeu_taux_semaines_et_trimestre_precedent():
+    assert short_quarter("T3 2026") == "T3"
+    html = _game_cell(GameState(PANNE, 3), (2, 8), (1, 10), 50, "T3")
+    assert "25 %" in html and "✗ 3 sem." in html and "T3 = 10%" in html
+    ok = _game_cell(GameState("ok"), (0, 8), (0, 0), 50, "T3")
+    assert "sem." not in ok and "T3 = -" in ok
 
 
 def test_nom_des_jeux():
@@ -188,7 +215,7 @@ def test_priorite_maintenance():
     assert p.reasons == [
         "note journaliers 85 %, hebdo 75 %",
         "5 nouvelles actions",
-        "30 à traiter dont 10 de plus de 30 j",
+        "30 actions en Smartsheet dont 10 de plus de 30 j",
     ]
     big = priority("B", ActionStats(a_traiter=500, anciennes=400), None, None)
     assert big.score == 40  # plafonds 25 + 15
@@ -237,7 +264,16 @@ def _journalier(i, site, day, hour=8, **kw):
     }
 
 
-def test_collecte_et_rendu(mitti, ss, router, report_settings, sync_settings):
+class _Lundi26Octobre(datetime):
+    """Date du jour figée : les actions « To do » sont lues sur 30 jours glissants."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 10, 26, 9, tzinfo=tz)
+
+
+def test_collecte_et_rendu(mitti, ss, router, report_settings, sync_settings, monkeypatch):
+    monkeypatch.setattr("safetysync.report.collect.datetime", _Lundi26Octobre)
     report_settings.excluded_sites = ["GP-TEST"]
     router.get(f"{MITTI}/feed/sites", params={"show_only_leaf_nodes": "false"}).respond(
         json={
@@ -370,7 +406,11 @@ def test_collecte_et_rendu(mitti, ss, router, report_settings, sync_settings):
     ):
         assert text in html, text
     assert "Synthèse hebdo : « Urgent : filet »" in html and "Note<br>journ." in html
-    assert "Flipper" in html and "100 %" in html and "(0 %)" in html
+    assert "Flipper" in html and "100 %" in html and "T3 = 0%" in html
+    assert "Actions en Smartsheet" in html and "En Smartsheet" in html
+    # en-têtes répétés à chaque région (jours et machines)
+    assert html.count(">Lun<br>") == len(rep.referentiel.regions)
+    assert html.count("Tout le parc") == len(rep.referentiel.regions) + 1
     order = [
         html.index(t)
         for t in ("État du réseau", "Top 5", "Inspections de", "Focus actions", "Focus jeux")
