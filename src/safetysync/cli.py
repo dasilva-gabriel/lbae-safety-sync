@@ -69,6 +69,14 @@ def main(argv: list[str] | None = None) -> int:
         metavar="EMAIL",
         help="Envoi de test à cette adresse seulement (sans copie), répétable",
     )
+    etat = sub.add_parser(
+        "etat", help="Résumé maintenance de la semaine en JSON (pour le mail PERF), sans email"
+    )
+    etat.add_argument(
+        "--semaine",
+        type=date.fromisoformat,
+        help="Un jour de la semaine à couvrir (défaut : semaine dernière)",
+    )
     sub.add_parser("diagnostic", help="Vérifier les accès et lister trames, sites et feuilles")
 
     args = parser.parse_args(argv)
@@ -79,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "diagnostic":
             return diagnostic()
+        if args.command == "etat":
+            return etat_semaine(args.semaine)
         if args.command == "rapport":
             problems = rapport(args.semaine, dry_run, args.destinataire)
         else:
@@ -117,9 +127,8 @@ def sync(command: str, dry_run: bool) -> list[str]:
     return problems
 
 
-def rapport(day: date | None, dry_run: bool, test_to: list[str] | None = None) -> list[str]:
+def _weekly(day: date | None):
     from safetysync.report.collect import collect_weekly, previous_monday
-    from safetysync.report.render import logo_bytes, render, subject
 
     settings = get_report_settings()
     today = datetime.now(settings.tz).date()
@@ -127,7 +136,29 @@ def rapport(day: date | None, dry_run: bool, test_to: list[str] | None = None) -
     mitti, ss = _clients()
     with mitti, ss:
         sheets = SheetCache(ss, get_sync_settings())
-        report = collect_weekly(mitti, sheets, settings, get_sync_settings(), monday)
+        return collect_weekly(mitti, sheets, settings, get_sync_settings(), monday)
+
+
+def etat_semaine(day: date | None) -> int:
+    """Résumé JSON de la semaine (lu par le mail PERF), sans HTML ni email."""
+    from safetysync.report.snapshot import write_snapshot
+
+    path = write_snapshot(_weekly(day), get_report_settings().output_dir)
+    print(f"Résumé écrit : {path.resolve()}")
+    return 0
+
+
+def rapport(day: date | None, dry_run: bool, test_to: list[str] | None = None) -> list[str]:
+    from safetysync.report.render import logo_bytes, render, subject
+    from safetysync.report.snapshot import write_snapshot
+
+    settings = get_report_settings()
+    report = _weekly(day)
+    monday = report.monday
+    try:
+        write_snapshot(report, settings.output_dir)
+    except Exception:  # le résumé PERF ne doit jamais bloquer le rapport
+        logger.exception("Résumé JSON non écrit")
     to = test_to or settings.report_to
     if dry_run or not to:
         # Fichier autonome : logo en data URI pour l'aperçu dans un navigateur.
