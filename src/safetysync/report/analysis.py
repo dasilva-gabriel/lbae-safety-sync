@@ -14,9 +14,11 @@ from zoneinfo import ZoneInfo
 
 # Couleurs des cellules (légende du rapport)
 # vert = fait et cohérent, jaune = incohérent, orange = incomplet (non clôturé),
-# rouge = manquant, bleu = antidaté (saisi après le jour contrôlé), gris = fermé
+# rouge = manquant, bleu = antidaté (saisi après le jour contrôlé), gris = fermé,
+# violet = pas de journalier mais l'hebdo a été fait ce jour-là (demande des DR)
 VERT, JAUNE, ORANGE, ROUGE, BLEU, GRIS = "vert", "jaune", "orange", "rouge", "bleu", "gris"
-SYMBOLS = {VERT: "✓", JAUNE: "!", ORANGE: "…", ROUGE: "✗", BLEU: "A", GRIS: "–"}
+VIOLET = "violet"
+SYMBOLS = {VERT: "✓", JAUNE: "!", ORANGE: "…", ROUGE: "✗", BLEU: "A", GRIS: "–", VIOLET: "H"}
 STATE_LABELS = {
     VERT: "Fait, cohérent",
     JAUNE: "Incohérent",
@@ -24,6 +26,7 @@ STATE_LABELS = {
     ROUGE: "Manquant",
     BLEU: "Antidaté",
     GRIS: "Fermé",
+    VIOLET: "Pas de journalier, hebdo fait ce jour",
 }
 # Contrôle clôturé (compte comme « fait »)
 DONE_COLORS = (VERT, JAUNE, BLEU)
@@ -192,6 +195,14 @@ def day_cell(
     return _closed_cell(completed, th, open_issues, previous)
 
 
+def hebdo_day_cell(cell: DayCell, hebdos: list[Inspection]) -> DayCell:
+    """RAP-13 : journalier manquant (✗) un jour où le parc a fait son hebdo → violet « H »."""
+    if cell.color != ROUGE or not hebdos:
+        return cell
+    done = [i for i in hebdos if i.completed] or hebdos
+    return DayCell(VIOLET, "Pas de journalier, hebdo fait ce jour", [], done[-1].link)
+
+
 def hebdo_cell(inspections: list[Inspection], th: Thresholds | None = None) -> DayCell:
     """RAP-04 : contrôle hebdomadaire de la semaine (mêmes états que le journalier)."""
     completed = [i for i in inspections if i.completed]
@@ -358,6 +369,11 @@ def quarter_label(day: date) -> str:
     return f"T{(day.month - 1) // 3 + 1} {day.year}"
 
 
+def short_quarter(label: str) -> str:
+    """« T3 2026 » → « T3 »."""
+    return label.split()[0] if label else ""
+
+
 # ---------------------------------------------------------------------- actions
 @dataclass
 class ActionStats:
@@ -390,7 +406,7 @@ def priority(
     - Note des contrôles (40 pts) : (100 − note) × 2, la note étant la moyenne de la note
       moyenne des journaliers et de celle de l'hebdo de la semaine.
     - Nouvelles actions de la semaine non rejetées (20 pts) : 2 pts par action.
-    - Stock d'actions à traiter (25 pts) : 0,5 pt par action.
+    - Actions en Smartsheet, non terminées (25 pts) : 0,5 pt par action.
     - Actions anciennes, plus de 30 jours (15 pts) : 0,5 pt par action.
     Les inspections manquantes ou incohérentes ne comptent pas ici.
     """
@@ -415,7 +431,7 @@ def priority(
         )
     if stats.a_traiter:
         score += min(25.0, 0.5 * stats.a_traiter)
-        txt = f"{stats.a_traiter} à traiter"
+        txt = f"{stats.a_traiter} action{'s' if stats.a_traiter > 1 else ''} en Smartsheet"
         if stats.anciennes:
             score += min(15.0, 0.5 * stats.anciennes)
             txt += f" dont {stats.anciennes} de plus de 30 j"

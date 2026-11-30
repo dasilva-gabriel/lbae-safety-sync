@@ -26,10 +26,12 @@ from safetysync.report.analysis import (
     ROUGE,
     STATE_LABELS,
     VERT,
+    VIOLET,
     DayCell,
     Kpi,
     fmt_duration,
     rate,
+    short_quarter,
     sum_counts,
 )
 from safetysync.report.collect import WeeklyReport
@@ -52,10 +54,10 @@ CELL = {
     ROUGE: ("#F6B3B3", "#9B1111"),
     BLEU: ("#C7DDF7", "#1F4E8C"),
     GRIS: ("#EFEFEF", "#A0A0A0"),
+    VIOLET: ("#DCCBF2", "#5B2A93"),
 }
 TONE = {"good": "#1E8E3E", "bad": "#C62828", "neutral": "#888888"}
 ARROW = {"up": "▲", "down": "▼", "flat": "=", "none": ""}
-JOURS = ["L", "M", "M", "J", "V", "S", "D"]
 JOURS_LONG = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 TABLE = 'role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"'
 
@@ -81,16 +83,17 @@ def render(report: WeeklyReport, logo_src: str = "cid:logo") -> str:
         _top(report),
         _section(
             "Inspections de la semaine",
-            "Un journalier par jour, puis l'hebdo (H). Cliquez une case pour ouvrir le rapport.",
+            "Un journalier par jour, puis l'hebdo (H) : note du contrôle en %. Cliquez une "
+            "case pour ouvrir le rapport.",
         ),
         _inspections(report),
         _legend(report),
-        _section("Focus actions", "Actions Mitti créées dans la semaine et stock Smartsheet."),
+        _section("Focus actions", "Actions Mitti créées dans la semaine et actions en Smartsheet."),
         _actions(report),
         _section(
             "Focus jeux électroniques",
             "État au dernier hebdo et taux de panne par parc et par machine "
-            f"({report.quarters[1]} en cours, {report.quarters[0]} entre parenthèses).",
+            f"({report.quarters[1]} en cours, puis {report.quarters[0]}).",
         ),
         _machines(report),
         _notes(report),
@@ -220,17 +223,29 @@ def _synthesis(report: WeeklyReport, parc: str) -> str:
     )
 
 
-def _status_cell(cell: DayCell, width: int = 26) -> str:
+DAY_W = 30  # largeur d'une case jour (la note « 100 » doit tenir)
+
+
+def _cell_text(cell: DayCell) -> str:
+    """Note du contrôle (ex. « 95 ») si elle existe, sinon le symbole de l'état."""
+    if cell.score is not None and cell.color in (VERT, JAUNE, BLEU):
+        return f"{cell.score:.0f}"
+    return cell.symbol
+
+
+def _status_cell(cell: DayCell, width: int = DAY_W) -> str:
     bg, fg = CELL[cell.color]
     title = escape(" ; ".join([cell.text, *cell.issues]))
-    symbol = escape(cell.symbol)
+    text = _cell_text(cell)
+    size = 10 if len(text) > 2 else 12
+    symbol = escape(text)
     if cell.link:
         symbol = (
             f'<a href="{escape(cell.link)}" style="color:{fg};text-decoration:none">{symbol}</a>'
         )
     return (
         f'<td width="{width}" height="22" align="center" bgcolor="{bg}" title="{title}" '
-        f'style="border:2px solid #FFFFFF;{FONT}font-size:12px;font-weight:bold;color:{fg}">'
+        f'style="border:2px solid #FFFFFF;{FONT}font-size:{size}px;font-weight:bold;color:{fg}">'
         f"{symbol}</td>"
     )
 
@@ -288,13 +303,15 @@ def _spacer(width: int = 10) -> str:
     return f'<td width="{width}" style="font-size:0;line-height:0">&nbsp;</td>'
 
 
-def _region_rows(name: str, summary: str, colspan: int) -> str:
+def _region_rows(name: str, summary: str, colspan: int, head: str = "") -> str:
+    """Titre de région, puis l'en-tête des colonnes répété (pas besoin de remonter)."""
     return (
         f'<tr><td colspan="{colspan}" style="padding-top:8px;font-size:0;line-height:0">&nbsp;'
         "</td></tr>"
         f'<tr><td colspan="{colspan}" bgcolor="{SOFT}" style="padding:5px 6px;{FONT}'
         f'font-size:12px;font-weight:bold;color:{INK}">{escape(name)} '
         f'<span style="font-weight:normal;color:{MUTED}">{summary}</span></td></tr>'
+        + (f"<tr>{head}</tr>" if head else "")
     )
 
 
@@ -305,10 +322,14 @@ def _inspections(report: WeeklyReport) -> str:
     for d in view.days:
         color = INK if d in view.open_days else "#BBBBBB"
         head += (
-            f'<td width="26" align="center" style="{small}color:{color}">{JOURS[d.weekday()]}'
-            f'<br><span style="font-weight:normal;font-size:9px">{d:%d}</span></td>'
+            f'<td width="{DAY_W}" align="center" style="{small}color:{color};padding-top:4px">'
+            f'{JOURS_LONG[d.weekday()]}<br><span style="font-weight:normal;font-size:9px">'
+            f"{d:%d}</span></td>"
         )
-    head += _spacer() + f'<td width="26" align="center" style="{small}color:{INK}">H</td>'
+    head += (
+        _spacer()
+        + f'<td width="{DAY_W}" align="center" style="{small}color:{INK};padding-top:4px">H</td>'
+    )
     head += _spacer(6) + (
         f'<td width="44" align="center" style="{FONT}font-size:9px;color:{MUTED};'
         f'line-height:10px">Note<br>journ.</td>'
@@ -316,7 +337,7 @@ def _inspections(report: WeeklyReport) -> str:
         f'line-height:10px">Note<br>hebdo</td>'
     )
     head += f'<td style="{FONT}font-size:11px;color:{MUTED};padding-left:8px">Alertes</td>'
-    rows = [f"<tr>{head}</tr>"]
+    rows = []
     prev = report.previous
     for region in report.referentiel.regions:
         c = view.counts(region.parcs)
@@ -331,7 +352,7 @@ def _inspections(report: WeeklyReport) -> str:
             summary += " · notes " + " / ".join(
                 f"{v:.0f} %" if v is not None else "-" for v in (notes_j, notes_h)
             )
-        rows.append(_region_rows(region.nom, summary, 14))
+        rows.append(_region_rows(region.nom, summary, 14, head))
         for parc in region.parcs:
             cells = view.day_cells[parc]
             hebdo = view.hebdo[parc]
@@ -356,7 +377,7 @@ def _legend_cells(items: list[tuple[str, str, str, str]]) -> str:
     for bg, fg, symbol, text in items:
         parts.append(
             f'<td bgcolor="{bg}" width="18" height="18" align="center" style="{FONT}'
-            f'font-size:11px;font-weight:bold;color:{fg}">{escape(symbol)}</td>'
+            f'font-size:10px;font-weight:bold;color:{fg}">{escape(symbol)}</td>'
             f'<td style="{FONT}font-size:11px;color:{MUTED};padding:0 10px 0 4px;'
             f'white-space:nowrap">{escape(text)}</td>'
         )
@@ -370,15 +391,20 @@ def _legend_cells(items: list[tuple[str, str, str, str]]) -> str:
 
 def _legend(report: WeeklyReport) -> str:
     items = []
-    for color in (VERT, JAUNE, ORANGE, ROUGE, BLEU, GRIS):
+    examples = {VERT: "95", JAUNE: "62", BLEU: "88"}
+    for color in (VERT, JAUNE, ORANGE, ROUGE, VIOLET, BLEU, GRIS):
         bg, fg = CELL[color]
         label = STATE_LABELS[color]
         if color == GRIS:
-            label += f" (< {report.opening_ratio:.0%} du réseau)"
-        items.append((bg, fg, DayCell(color).symbol, label))
+            label = f"Fermé (< {report.opening_ratio:.0%})"
+        if color == VIOLET:
+            label = "Hebdo fait ce jour"
+        items.append((bg, fg, examples.get(color, DayCell(color).symbol), label))
     median = report.current.journalier_median
     median_txt = f", soit {fmt_duration(median)} cette semaine" if median else ""
     note = _text(
+        "Le chiffre dans la case est la <b>note du contrôle</b> (en %). <b>H violet</b> : pas "
+        "de journalier ce jour-là, mais l'hebdo a été fait ce jour. "
         "<b>Incohérent</b> : « 3 min » = trop rapide (sous 40 % de la durée médiane du "
         f"réseau{median_txt}) ; « 02h00 » = heure inhabituelle ; « anticipé » = commencé avant "
         "le jour contrôlé ; « scores x→y » = plusieurs contrôles différents le même jour ; "
@@ -424,7 +450,7 @@ def _actions(report: WeeklyReport) -> str:
         ("Créées", "center"),
         ("Transf.", "center"),
         ("Rejet.", "center"),
-        ("À traiter", "center"),
+        ("En Smartsheet", "center"),
         ("vs S-1", "center"),
         ("+30 j", "center"),
         ("Plus ancienne", "center"),
@@ -481,8 +507,8 @@ def _actions(report: WeeklyReport) -> str:
                 + "</tr>"
             )
     note = _text(
-        "Créées / Transf. / Rejet. : actions Mitti de la semaine. À traiter : lignes [AC-…] "
-        "non cochées « Statut Mgr » dans le Smartsheet Travaux en fin de semaine ; +30 j : "
+        "Créées / Transf. / Rejet. : actions Mitti de la semaine. En Smartsheet : actions "
+        "[AC-…] non cochées « Statut Mgr » dans le Smartsheet Travaux en fin de semaine ; +30 j : "
         "signalées il y a plus de 30 jours. Traitées : lignes terminées (date de Fin) dans la "
         "semaine."
     )
@@ -494,11 +520,12 @@ SHORT_GAMES = {
     "Pinces sans peluches": "Pinces sans pel.",
     "Néo Expérience": "Néo Exp.",
 }
-GAME_CELL = {
-    OK: ("#C9EBCB", "#1E6B2A"),
-    MAINTENANCE: ("#FFE08A", "#7A5200"),
-    PANNE: ("#F6B3B3", "#9B1111"),
+GAME_CELL = {  # tons clairs : le texte reste lisible
+    OK: ("#E4F4E5", "#1E6B2A"),
+    MAINTENANCE: ("#FFF0BF", "#7A5200"),
+    PANNE: ("#FAD2D2", "#9B1111"),
 }
+ABSENT = ("#FAFAFA", "#CCCCCC")
 
 
 def short_game(name: str) -> str:
@@ -510,17 +537,32 @@ def _rate_txt(pair: tuple[int, int]) -> str:
     return "-" if value is None else f"{value:.0f} %"
 
 
-def _game_cell(state, cur: tuple[int, int], prev: tuple[int, int], width: int) -> str:
-    """Case parc × machine : fond = état au dernier hebdo, texte = taux de panne T (T-1)."""
+def _prev_line(quarter: str, pair: tuple[int, int], color: str) -> str:
+    """Deuxième ligne d'une case : « T3 = 8% » (taux de panne du trimestre précédent)."""
+    value = rate(pair)
+    txt = "-" if value is None else f"{value:.0f}%"
+    return (
+        f'<br><span style="font-size:9px;color:{color};white-space:nowrap">'
+        f"{escape(quarter)} = {txt}</span>"
+    )
+
+
+def _game_cell(state, cur: tuple[int, int], prev: tuple[int, int], width: int, quarter: str) -> str:
+    """Case parc × machine : fond = état au dernier hebdo ; taux de panne du trimestre en
+    cours, « ✗ N sem. » si en panne, puis « T3 = x% » (trimestre précédent)."""
     if state is None and not cur[1] and not prev[1]:
         return (
-            f'<td width="{width}" align="center" bgcolor="#FAFAFA" style="border:2px solid '
-            f'#FFFFFF;{FONT}font-size:11px;color:#CCCCCC">–</td>'
+            f'<td width="{width}" align="center" bgcolor="{ABSENT[0]}" style="border:2px solid '
+            f'#FFFFFF;{FONT}font-size:11px;color:{ABSENT[1]}">–</td>'
         )
-    bg, fg = GAME_CELL.get(state.state if state else None, ("#EFEFEF", "#666666"))
-    second = f"({_rate_txt(prev)})"
-    if state and state.state == PANNE and state.weeks_down > 1:
-        second = f"<b>{state.weeks_down} sem.</b>"
+    bg, fg = GAME_CELL.get(state.state if state else None, ("#F3F3F3", "#666666"))
+    down = ""
+    if state and state.state == PANNE:
+        weeks = max(state.weeks_down, 1)
+        down = (
+            f'<br><span style="font-size:9px;font-weight:bold;white-space:nowrap">'
+            f"✗ {weeks} sem.</span>"
+        )
     title = escape(
         f"{STATE_TXT.get(state.state, '?') if state else 'pas d hebdo récent'} ; "
         f"taux de panne {_rate_txt(cur)} sur {cur[1]} hebdo(s), trimestre précédent "
@@ -528,11 +570,10 @@ def _game_cell(state, cur: tuple[int, int], prev: tuple[int, int], width: int) -
         + (f" ; {state.comment}" if state and state.comment else "")
     )
     return (
-        f'<td width="{width}" height="30" align="center" bgcolor="{bg}" title="{title}" '
-        f'style="border:2px solid #FFFFFF;{FONT}color:{fg};line-height:12px">'
-        f'<span style="font-size:11px;font-weight:bold;{"opacity:.55;" if not cur[0] else ""}'
-        f'color:{fg if cur[0] else "#6E9C72"}">{_rate_txt(cur)}</span><br>'
-        f'<span style="font-size:9px">{second}</span></td>'
+        f'<td width="{width}" height="34" align="center" bgcolor="{bg}" title="{title}" '
+        f'style="border:2px solid #FFFFFF;padding:2px 0;{FONT}color:{fg};line-height:12px">'
+        f'<span style="font-size:12px;font-weight:bold">{_rate_txt(cur)}</span>'
+        f"{down}{_prev_line(quarter, prev, fg)}</td>"
     )
 
 
@@ -552,17 +593,18 @@ def _machines(report: WeeklyReport) -> str:
             )
         )
     cur, prev = report.breakdowns_cur, report.breakdowns_prev
-    width = max(40, min(56, (WIDTH - 48 - 74 - 56) // len(machines)))
-    head = f'<td style="{FONT}font-size:11px;color:{MUTED};padding:0 4px">Parc</td>'
+    quarter = short_quarter(report.quarters[0])
+    width = max(44, min(56, (WIDTH - 48 - 74 - 56) // len(machines)))
+    head = f'<td style="{FONT}font-size:11px;color:{MUTED};padding:4px 4px 0">Parc</td>'
     head += "".join(
         f'<td width="{width}" align="center" valign="bottom" style="{FONT}font-size:9px;'
-        f'font-weight:bold;color:{INK};line-height:11px;padding-bottom:3px">'
+        f'font-weight:bold;color:{INK};line-height:11px;padding:4px 0 3px">'
         f"{escape(short_game(m))}</td>"
         for m in machines
     )
     head += (
         f'<td width="56" align="center" valign="bottom" style="{FONT}font-size:9px;'
-        f'font-weight:bold;color:{INK};padding-bottom:3px">Parc</td>'
+        f'font-weight:bold;color:{INK};padding:4px 0 3px">Tout le parc</td>'
     )
     colspan = len(machines) + 2
 
@@ -570,9 +612,8 @@ def _machines(report: WeeklyReport) -> str:
         weight = "bold" if bold else "normal"
         return (
             f'<td width="56" align="center" bgcolor="{SOFT}" style="border:2px solid #FFFFFF;'
-            f'{FONT}line-height:12px"><span style="font-size:11px;font-weight:{weight}">'
-            f'{_rate_txt(c)}</span><br><span style="font-size:9px;color:{MUTED}">'
-            f"({_rate_txt(p)})</span></td>"
+            f'{FONT}color:{INK};line-height:12px"><span style="font-size:12px;'
+            f'font-weight:{weight}">{_rate_txt(c)}</span>{_prev_line(quarter, p, MUTED)}</td>'
         )
 
     # Ligne « Réseau » : taux par machine sur tous les parcs
@@ -587,12 +628,18 @@ def _machines(report: WeeklyReport) -> str:
             for states in report.current.games.values()
             if states.get(m) and states[m].state == PANNE
         )
-        bg = "#F6B3B3" if down else SOFT
+        bg = GAME_CELL[PANNE][0] if down else SOFT
+        nb = (
+            f'<br><span style="font-size:9px;font-weight:bold;color:{GAME_CELL[PANNE][1]}">'
+            f"{down} en panne</span>"
+            if down
+            else ""
+        )
         network += (
-            f'<td width="{width}" height="30" align="center" bgcolor="{bg}" style="border:2px '
-            f'solid #FFFFFF;{FONT}line-height:12px"><span style="font-size:11px;'
-            f'font-weight:bold">{_rate_txt(c)}</span><br><span style="font-size:9px;'
-            f'color:{MUTED}">({_rate_txt(p)})</span></td>'
+            f'<td width="{width}" height="34" align="center" bgcolor="{bg}" style="border:2px '
+            f'solid #FFFFFF;padding:2px 0;{FONT}color:{INK};line-height:12px">'
+            f'<span style="font-size:12px;font-weight:bold">{_rate_txt(c)}</span>{nb}'
+            f"{_prev_line(quarter, p, MUTED)}</td>"
         )
     network += total_cell(sum_counts(cur), sum_counts(prev)) + "</tr>"
     rows = [f"<tr>{head}</tr>", network]
@@ -609,7 +656,7 @@ def _machines(report: WeeklyReport) -> str:
             sum(sum_counts(cur, site=p)[1] for p in region.parcs),
         )
         summary = f"— {down_now} jeu(x) en panne · taux {_rate_txt(reg_cur)}"
-        rows.append(_region_rows(region.nom, summary, colspan))
+        rows.append(_region_rows(region.nom, summary, colspan, head))
         for parc in region.parcs:
             states = report.current.games.get(parc, {})
             cells = "".join(
@@ -618,6 +665,7 @@ def _machines(report: WeeklyReport) -> str:
                     cur.get((parc, m), (0, 0)),
                     prev.get((parc, m), (0, 0)),
                     width,
+                    quarter,
                 )
                 for m in machines
             )
@@ -632,14 +680,15 @@ def _machines(report: WeeklyReport) -> str:
             (*GAME_CELL[OK], "✓", "OK au dernier hebdo"),
             (*GAME_CELL[MAINTENANCE], "!", "en service mais maintenance"),
             (*GAME_CELL[PANNE], "✗", "en panne"),
-            ("#FAFAFA", "#CCCCCC", "–", "machine absente"),
+            (*ABSENT, "–", "machine absente"),
         ]
     )
     note = _text(
-        f"Dans chaque case : taux de panne du {report.quarters[1]} (en cours) puis, entre "
-        f"parenthèses, du {report.quarters[0]}. Taux de panne = réponses « En Panne » / "
-        "réponses à la question dans les hebdos terminés (« En Service mais Maintenance » "
-        "n'est pas une panne). « 3 sem. » = en panne depuis 3 hebdos consécutifs."
+        f"Dans chaque case : <b>taux de panne du {report.quarters[1]}</b> (en cours), "
+        f"« ✗ 3 sem. » si le jeu est en panne depuis 3 hebdos consécutifs, puis "
+        f"« {quarter} = x% » : taux de panne du trimestre précédent ({report.quarters[0]}). "
+        "Taux de panne = réponses « En Panne » / réponses à la question dans les hebdos "
+        "terminés (« En Service mais Maintenance » n'est pas une panne)."
     )
     return _row(f"<table {TABLE}>{''.join(rows)}</table>" + legend + note)
 

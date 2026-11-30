@@ -36,7 +36,7 @@ Les trames sont trouvées par mot-clé dans leur nom (`SAFETYSYNC_JOURNALIER_TEM
 | `safety-sync sync [--dry-run]` | Étapes 1 à 3 (chaque nuit à 6h) |
 | `safety-sync transfert [--dry-run]` | Étapes 1 et 2 seules |
 | `safety-sync terminees [--dry-run]` | Étape 3 seule |
-| `safety-sync rapport [--semaine AAAA-MM-JJ] [--dry-run]` | Rapport (lundi 9h, semaine précédente par défaut) |
+| `safety-sync rapport [--semaine AAAA-MM-JJ] [--dry-run] [--destinataire EMAIL]` | Rapport (lundi 9h, semaine précédente par défaut) ; `--destinataire` = envoi de test à cette adresse seule, sans copie, objet préfixé [TEST] |
 | `safety-sync diagnostic` | Vérifications de configuration |
 
 Planification : `deploy/crontab.example`. Logs : `logs/safety-sync.log` (un fichier par jour).
